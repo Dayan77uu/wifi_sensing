@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi CSI Sensing Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: sans-serif; background: #0f1117; color: #e2e8f0; padding: 20px; }
+  h1 { font-size: 20px; font-weight: 500; margin-bottom: 20px; color: #38bdf8; }
+
+  /* ── Actividad principal ── */
+  #activity-box {
+    background: #1e2535;
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 20px;
+    border: 1px solid #2d3748;
+    text-align: center;
+  }
+  #activity-icon { font-size: 64px; margin-bottom: 8px; transition: all 0.4s; }
+  #activity-label {
+    font-size: 28px; font-weight: 600;
+    transition: color 0.4s;
+    margin-bottom: 4px;
+  }
+  #activity-desc { font-size: 13px; color: #94a3b8; }
+
+  /* ── Cards de métricas ── */
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .card {
+    background: #1e2535;
+    border-radius: 10px;
+    padding: 14px;
+    border: 1px solid #2d3748;
+    transition: border-color 0.3s;
+  }
+  .card .label { font-size: 11px; color: #94a3b8; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .card .value { font-size: 22px; font-weight: 600; }
+  .card.active  { border-color: #34d399; }
+  .card.warning { border-color: #fbbf24; }
+  .card.danger  { border-color: #f87171; }
+
+  /* ── Indicadores de actividad ── */
+  .activities {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .act-card {
+    background: #1e2535;
+    border-radius: 10px;
+    padding: 14px 10px;
+    border: 2px solid #2d3748;
+    text-align: center;
+    transition: all 0.3s;
+  }
+  .act-card .act-icon  { font-size: 28px; margin-bottom: 6px; }
+  .act-card .act-name  { font-size: 12px; font-weight: 500; color: #94a3b8; }
+  .act-card .act-conf  { font-size: 11px; color: #4a5568; margin-top: 3px; }
+  .act-card.detected   { border-color: #34d399; background: #0d2b1f; }
+  .act-card.detected .act-name { color: #34d399; }
+  .act-card.detected .act-conf { color: #6ee7b7; }
+  .act-card.maybe      { border-color: #fbbf24; background: #2b1f00; }
+  .act-card.maybe .act-name { color: #fbbf24; }
+
+  /* ── Gráficas ── */
+  .chart-box {
+    background: #1e2535;
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+    border: 1px solid #2d3748;
+  }
+  .chart-box h2 { font-size: 13px; font-weight: 500; color: #94a3b8; margin-bottom: 12px; }
+
+  /* ── Log ── */
+  #log {
+    background: #0d1117;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 12px;
+    font-family: monospace;
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid #2d3748;
+    color: #94a3b8;
+  }
+  #log .entry { margin-bottom: 3px; }
+  #log .entry.walk     { color: #38bdf8; }
+  #log .entry.motion   { color: #fbbf24; }
+  #log .entry.breath   { color: #a78bfa; }
+  #log .entry.hand     { color: #f87171; }
+  #log .entry.presence { color: #34d399; }
+  #log .entry.empty    { color: #4a5568; }
+</style>
+</head>
+<body>
+<h1>📡 WiFi CSI Sensing Dashboard</h1>
+
+<!-- Actividad principal detectada -->
+<div id="activity-box">
+  <div id="activity-icon">⏳</div>
+  <div id="activity-label" style="color:#94a3b8">Esperando datos...</div>
+  <div id="activity-desc">Sin señal CSI</div>
+</div>
+
+<!-- Indicadores individuales -->
+<div class="activities">
+  <div class="act-card" id="act-hand">
+    <div class="act-icon">✋</div>
+    <div class="act-name">Mano encima</div>
+    <div class="act-conf" id="conf-hand">—</div>
+  </div>
+  <div class="act-card" id="act-walk">
+    <div class="act-icon">🚶</div>
+    <div class="act-name">Caminar</div>
+    <div class="act-conf" id="conf-walk">—</div>
+  </div>
+  <div class="act-card" id="act-motion">
+    <div class="act-icon">🤚</div>
+    <div class="act-name">Movimiento</div>
+    <div class="act-conf" id="conf-motion">—</div>
+  </div>
+  <div class="act-card" id="act-breath">
+    <div class="act-icon">🫁</div>
+    <div class="act-name">Respiración</div>
+    <div class="act-conf" id="conf-breath">—</div>
+  </div>
+  <div class="act-card" id="act-presence">
+    <div class="act-icon">🧍</div>
+    <div class="act-name">Presencia</div>
+    <div class="act-conf" id="conf-presence">—</div>
+  </div>
+</div>
+
+<!-- Métricas numéricas -->
+<div class="cards">
+  <div class="card" id="card-power">
+    <div class="label">Potencia media</div>
+    <div class="value" id="val-power" style="color:#38bdf8">—</div>
+  </div>
+  <div class="card" id="card-var">
+    <div class="label">Varianza</div>
+    <div class="value" id="val-var" style="color:#a78bfa">—</div>
+  </div>
+  <div class="card" id="card-energy">
+    <div class="label">Energía</div>
+    <div class="value" id="val-energy" style="color:#fbbf24">—</div>
+  </div>
+  <div class="card">
+    <div class="label">Último dato</div>
+    <div class="value" id="val-ts" style="font-size:14px;color:#94a3b8">—</div>
+  </div>
+</div>
+
+<!-- Gráficas -->
+<div class="chart-box">
+  <h2>Varianza — histórico (60 muestras)</h2>
+  <canvas id="chartVar" height="70"></canvas>
+</div>
+<div class="chart-box">
+  <h2>Potencia media — histórico</h2>
+  <canvas id="chartPower" height="70"></canvas>
+</div>
+
+<!-- Log -->
+<div class="chart-box">
+  <h2>Log de eventos</h2>
+  <div id="log"></div>
+</div>
+
+<script>
+// ── Clasificador de actividad ─────────────────────────────
+// Ventana deslizante para suavizar
+const WINDOW = 2;
+const varWindow   = [];
+const powerWindow = [];
+
+function avg(arr) {
+  return arr.length ? arr.reduce((a,b) => a+b, 0) / arr.length : 0;
+}
+
+function classify(meanPower, variance, energy) {
+  // Promedios suavizados
+  varWindow.push(variance);
+  powerWindow.push(meanPower);
+  if (varWindow.length   > WINDOW) varWindow.shift();
+  if (powerWindow.length > WINDOW) powerWindow.shift();
+
+  const smoothVar   = avg(varWindow);
+  const smoothPower = avg(powerWindow);
+  const smoothEnergy = smoothPower * 64;
+
+  // Umbrales basados en tus valores reales
+  // Ajusta estos valores según tu entorno
+  const detections = {
+  hand: { detected: smoothPower > 25 && smoothVar > 400, maybe: smoothPower > 22 && smoothVar > 300 },
+  walk:     { detected: smoothVar   > 340  && smoothPower < 30,   maybe: smoothVar > 290  },
+  motion:   { detected: smoothVar   > 175  && smoothVar <= 340,   maybe: smoothVar > 130  },
+  breath:   { detected: smoothVar   >= 110 && smoothVar <= 175  && smoothPower > 15, maybe: smoothVar >= 95 },
+  presence: { detected: smoothPower > 14   && smoothVar > 85,     maybe: smoothPower > 10 },
+};
+  
+
+  // Actividad principal (jerarquía)
+  let mainActivity = 'empty';
+  if      (detections.hand.detected)     mainActivity = 'hand';
+  else if (detections.walk.detected)     mainActivity = 'walk';
+  else if (detections.motion.detected)   mainActivity = 'motion';
+  else if (detections.breath.detected)   mainActivity = 'breath';
+  else if (detections.presence.detected) mainActivity = 'presence';
+
+  return { detections, mainActivity, smoothVar, smoothPower };
+}
+
+// ── Configuración de actividades ─────────────────────────
+const ACTIVITIES = {
+  hand:     { icon: '✋', label: 'Mano encima',  color: '#f87171', desc: 'Objeto muy cercano al ESP32' },
+  walk:     { icon: '🚶', label: 'Caminando',    color: '#38bdf8', desc: 'Movimiento amplio detectado' },
+  motion:   { icon: '🤚', label: 'Movimiento',   color: '#fbbf24', desc: 'Movimiento moderado' },
+  breath:   { icon: '🫁', label: 'Respiración',  color: '#a78bfa', desc: 'Movimiento sutil / respiración' },
+  presence: { icon: '🧍', label: 'Presencia',    color: '#34d399', desc: 'Persona quieta detectada' },
+  empty:    { icon: '🔵', label: 'Sin actividad',color: '#4a5568', desc: 'Área vacía' },
+};
+
+// ── Gráficas ──────────────────────────────────────────────
+const MAX = 60;
+const labels     = Array(MAX).fill('');
+const varData    = Array(MAX).fill(null);
+const powerData  = Array(MAX).fill(null);
+
+const chartVar = new Chart(document.getElementById('chartVar'), {
+  type: 'line',
+  data: { labels, datasets: [{
+    data: varData, borderColor: '#a78bfa',
+    backgroundColor: 'rgba(167,139,250,0.08)',
+    borderWidth: 2, pointRadius: 0, tension: 0.4, fill: true
+  }]},
+  options: { animation: false, scales: {
+    y: { min: 0, grid: { color: '#2d3748' }, ticks: { color: '#94a3b8' } },
+    x: { display: false }
+  }, plugins: { legend: { display: false } } }
+});
+
+const chartPower = new Chart(document.getElementById('chartPower'), {
+  type: 'line',
+  data: { labels, datasets: [{
+    data: powerData, borderColor: '#38bdf8',
+    backgroundColor: 'rgba(56,189,248,0.08)',
+    borderWidth: 2, pointRadius: 0, tension: 0.4, fill: true
+  }]},
+  options: { animation: false, scales: {
+    y: { min: 0, grid: { color: '#2d3748' }, ticks: { color: '#94a3b8' } },
+    x: { display: false }
+  }, plugins: { legend: { display: false } } }
+});
+
+// ── Log ───────────────────────────────────────────────────
+let lastLogActivity = '';
+function addLog(activity, power, variance) {
+  if (activity === lastLogActivity) return; // no repetir misma actividad
+  lastLogActivity = activity;
+  const cfg = ACTIVITIES[activity];
+  const log = document.getElementById('log');
+  const div = document.createElement('div');
+  div.className = `entry ${activity}`;
+  div.textContent = `[${new Date().toLocaleTimeString()}] ${cfg.icon} ${cfg.label} — Power:${power.toFixed(1)} Var:${variance.toFixed(0)}`;
+  log.prepend(div);
+  if (log.children.length > 40) log.lastChild.remove();
+}
+
+// ── Update UI ─────────────────────────────────────────────
+let lastActivity = '';
+function update(data) {
+  const power    = data.meanPower   ?? 0;
+  const variance = data.variance    ?? 0;
+  const energy   = data.energy      ?? power * 64;
+
+  const { detections, mainActivity, smoothVar, smoothPower } = classify(power, variance, energy);
+
+  // Actividad principal
+  const cfg = ACTIVITIES[mainActivity];
+  document.getElementById('activity-icon').textContent  = cfg.icon;
+  document.getElementById('activity-label').textContent = cfg.label;
+  document.getElementById('activity-label').style.color = cfg.color;
+  document.getElementById('activity-desc').textContent  = cfg.desc;
+
+  // Cards individuales
+  Object.entries(detections).forEach(([key, val]) => {
+    const card = document.getElementById(`act-${key}`);
+    const conf = document.getElementById(`conf-${key}`);
+    card.className = 'act-card' + (val.detected ? ' detected' : val.maybe ? ' maybe' : '');
+    conf.textContent = val.detected ? 'Detectado' : val.maybe ? 'Posible' : '—';
+  });
+
+  // Métricas numéricas
+  document.getElementById('val-power').textContent  = power.toFixed(1);
+  document.getElementById('val-var').textContent    = variance.toFixed(0);
+  document.getElementById('val-energy').textContent = energy.toFixed(0);
+  document.getElementById('val-ts').textContent     = new Date().toLocaleTimeString();
+
+  // Gráficas
+  varData.shift();   varData.push(smoothVar);
+  powerData.shift(); powerData.push(smoothPower);
+  chartVar.update();
+  chartPower.update();
+
+  // Log solo cuando cambia actividad
+  if (mainActivity !== lastActivity) {
+    addLog(mainActivity, power, variance);
+    lastActivity = mainActivity;
+  }
+}
+
+// ── Socket.io ─────────────────────────────────────────────
+const socket = io();
+socket.on('connect',    () => addLog('presence', 0, 0));
+socket.on('csi-data',   update);
+socket.on('history',    (h) => h.forEach(update));
+</script>
+</body>
+</html>
